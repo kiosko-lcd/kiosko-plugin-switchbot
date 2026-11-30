@@ -32,9 +32,53 @@ code:
   which needs `bluetoothd --experimental`; the plugin doesn't change system
   services, so it uses the short windows above.
 
-Windows (WinRT's `BluetoothLEAdvertisementWatcher`) and macOS
-(CoreBluetooth) readers are not written yet; the decoding and the widgets
-don't depend on how the bytes are heard, so they can come later.
+On macOS, through CoreBluetooth, with no native addon:
+
+- The first read builds a small helper, `switchbot-listen`, from the Swift
+  source the plugin ships (`macos/switchbot-listen.swift`, about 140
+  lines), with Apple's **Command Line Tools** (`swiftc`), into the plugin's
+  data folder. It takes about 20 s, once. Without the Command Line Tools the
+  source says so; install them with `xcode-select --install` (no Xcode or
+  Homebrew needed).
+- Each read runs the helper for the window (`listenMs`): it scans with
+  duplicates allowed and hands over every SwitchBot advertisement, with the
+  same manufacturer and service data BlueZ gives, so the decoding is the
+  same. It never connects, and never turns Bluetooth on.
+- **Addresses**: macOS hides Bluetooth addresses and gives each device a
+  UUID of its own, different on each Mac. SwitchBot puts the device's address
+  in the first six bytes of its manufacturer data, so the plugin reads it
+  from there: a device has the same address as on Linux and in the SwitchBot
+  app, and the **Names** you gave keep working. (A device on old firmware
+  that doesn't carry it is known by its UUID.)
+- **Bluetooth headphones**: macOS shares the radio between a scan and audio
+  itself and doesn't say when audio is playing, so `whileAudio` doesn't
+  apply there.
+
+### Bluetooth permission on macOS
+
+macOS asks before a program may use Bluetooth. The helper asks for itself,
+whoever started Kiosko (Terminal, the Kiosko service, an ssh session): the
+first time, the Mac shows **"Kiosko SwitchBot" would like to use
+Bluetooth** on its screen. Click **Allow**. Until then the source says it is
+waiting for the permission.
+
+- If you missed it, or chose *Don't Allow*: **System Settings → Privacy &
+  Security → Bluetooth**, and turn on **switchbot-listen** (Kiosko
+  SwitchBot). Then the next read hears the sensors; no restart needed.
+- Kiosko started as a service (`kiosko service install`, a launchd agent)
+  asks the same way: the prompt shows on the screen of the user it runs
+  for. On a Mac nobody logs in to, allow it once from System Settings as
+  above, or run Kiosko once from Terminal at the Mac to answer the prompt.
+- The permission belongs to that build of the helper. An update of the
+  plugin that changes the helper's source builds a new one, and macOS asks
+  again; updates that don't change it keep the same binary and the same
+  permission.
+- If Bluetooth is restricted by a configuration profile or Screen Time, the
+  source says so: that is for whoever manages the Mac.
+
+Windows (WinRT's `BluetoothLEAdvertisementWatcher`) is not written yet; the
+decoding and the widgets don't depend on how the bytes are heard, so it can
+come later.
 
 A sensor whose advertisement came without its scan response (too far, or a
 moment of bad luck) can't say what it is: the plugin remembers the model of

@@ -1,6 +1,6 @@
 {
   "name": "kiosko-plugin-switchbot",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Your SwitchBot thermometers, door and motion sensors on a small USB LCD panel, heard straight from the computer's Bluetooth: no hub, no cloud, no pairing. With a full-screen warning when a door is left open.",
   "type": "module",
   "license": "MIT",
@@ -18,7 +18,9 @@
     "hygrometer",
     "contact-sensor",
     "motion-sensor",
-    "bluez"
+    "bluez",
+    "corebluetooth",
+    "macos"
   ],
   "homepage": "https://github.com/kiosko-lcd/kiosko-plugin-switchbot#readme",
   "repository": {
@@ -48,10 +50,12 @@
     "manifest": "./kiosko-manifest.json"
   },
   "os": [
-    "linux"
+    "linux",
+    "darwin"
   ],
   "files": [
     "dist",
+    "macos",
     "docs",
     "kiosko-manifest.json",
     "README.md",

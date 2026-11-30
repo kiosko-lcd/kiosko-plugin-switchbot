@@ -14,9 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux only, like the plugin (package.json "os"): it reads BlueZ; npm refuses to install it elsewhere.
-        # Add macos-latest and windows-latest with their readers.
-        os: [ubuntu-latest]
+        # Where the plugin has a reader (package.json "os"): BlueZ on Linux, CoreBluetooth on macOS.
+        # Add windows-latest with its reader.
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -39,3 +39,15 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+      # The macOS helper builds as the plugin builds it on first use (src/macos.ts), and runs:
+      # a runner has no Bluetooth permission to give, so it only has to start and say so, or time out.
+      - name: Build the macOS Bluetooth helper
+        if: runner.os == 'macOS'
+        working-directory: kiosko-plugins/${{ github.event.repository.name }}/macos
+        run: |
+          mkdir -p "$RUNNER_TEMP/helper"
+          cp switchbot-listen.swift Info.plist "$RUNNER_TEMP/helper/"
+          cd "$RUNNER_TEMP/helper"
+          swiftc -O -o switchbot-listen switchbot-listen.swift -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker Info.plist
+          otool -s __TEXT __info_plist switchbot-listen | head -3
+          (sleep 5 | ./switchbot-listen 3) || true

@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { defineSource, matchFilter, t, type Alert, type Localized } from '@kiosko/sdk';
 import { demoData } from './demo.ts';
 import { L } from './i18n.ts';
-import { execRun, realSleep, scan, spawnHold, type Env, type WhileAudio } from './readers.ts';
+import { execRun, realSleep, scan, spawnHold, spawnStream, type Env, type WhileAudio } from './readers.ts';
 import { applyAdverts, emptyStore, forget, reviveStore, viewOf, type Store } from './state.ts';
 import type { Device, ReaderStatus, SwitchBotData } from './types.ts';
 import { KIND_LABELS, oneDecimal } from './common.ts';
@@ -252,7 +252,7 @@ export interface ReadDeps {
 
 /** One read, with everything it touches passed in (tests give fakes). */
 export async function readSwitchBot(o: Options, ctx: { now: number; signal: AbortSignal; log?: (m: string) => void }, deps: ReadDeps): Promise<SwitchBotData> {
-  const env: Env = { run: execRun, hold: spawnHold, platform: process.platform, signal: ctx.signal, now: Date.now, sleep: realSleep, ...deps.env };
+  const env: Env = { run: execRun, hold: spawnHold, stream: spawnStream, platform: process.platform, signal: ctx.signal, now: Date.now, sleep: realSleep, ...deps.env };
   const res = await scan(env, { listenMs: o.listenMs, pollMs: POLL_MS, whileAudio: o.whileAudio, shortMs: SHORT_MS });
   if (res.status.state === 'error' || res.status.message) ctx.log?.(`switchbot/${res.status.reader}: ${res.status.message ?? res.status.state}`);
   const prev = await deps.state.load();
@@ -320,11 +320,11 @@ export const devicesSource = defineSource({
   id: 'devices',
   name: L('SwitchBot sensors', 'Sensores SwitchBot', 'SwitchBot-Sensoren', 'SwitchBot 传感器', 'SwitchBot 感測器'),
   description: L(
-    'SwitchBot thermometers, hygrometers, door and motion sensors, heard straight from this computer\'s Bluetooth: what they broadcast every few seconds, read without pairing, connecting or a hub, and without the cloud. Linux (BlueZ) for now.',
-    'Termómetros, higrómetros, sensores de puerta y de movimiento SwitchBot, oídos directamente por el Bluetooth de este ordenador: lo que emiten cada pocos segundos, leído sin emparejar, sin conectarse, sin hub y sin la nube. De momento, en Linux (BlueZ).',
-    'SwitchBot-Thermometer, -Hygrometer, Tür- und Bewegungssensoren, direkt über das Bluetooth dieses Computers gehört: was sie alle paar Sekunden senden, gelesen ohne Koppeln, ohne Verbindung, ohne Hub und ohne Cloud. Vorerst unter Linux (BlueZ).',
-    '直接用这台电脑的蓝牙接收 SwitchBot 温湿度计、门窗传感器和人体传感器每隔几秒发出的广播：无需配对、连接、网关，也不经过云端。目前支持 Linux（BlueZ）。',
-    '直接用這台電腦的藍牙接收 SwitchBot 溫濕度計、門窗感測器和人體感測器每隔幾秒發出的廣播：不必配對、連線、網關，也不經過雲端。目前支援 Linux（BlueZ）。',
+    'SwitchBot thermometers, hygrometers, door and motion sensors, heard straight from this computer\'s Bluetooth: what they broadcast every few seconds, read without pairing, connecting or a hub, and without the cloud. Linux (BlueZ) and macOS (CoreBluetooth).',
+    'Termómetros, higrómetros, sensores de puerta y de movimiento SwitchBot, oídos directamente por el Bluetooth de este ordenador: lo que emiten cada pocos segundos, leído sin emparejar, sin conectarse, sin hub y sin la nube. En Linux (BlueZ) y macOS (CoreBluetooth).',
+    'SwitchBot-Thermometer, -Hygrometer, Tür- und Bewegungssensoren, direkt über das Bluetooth dieses Computers gehört: was sie alle paar Sekunden senden, gelesen ohne Koppeln, ohne Verbindung, ohne Hub und ohne Cloud. Unter Linux (BlueZ) und macOS (CoreBluetooth).',
+    '直接用这台电脑的蓝牙接收 SwitchBot 温湿度计、门窗传感器和人体传感器每隔几秒发出的广播：无需配对、连接、网关，也不经过云端。支持 Linux（BlueZ）和 macOS（CoreBluetooth）。',
+    '直接用這台電腦的藍牙接收 SwitchBot 溫濕度計、門窗感測器和人體感測器每隔幾秒發出的廣播：不必配對、連線、網關，也不經過雲端。支援 Linux（BlueZ）和 macOS（CoreBluetooth）。',
   ),
   options: sourceOptions,
   intervalMs: 60_000,
@@ -334,7 +334,7 @@ export const devicesSource = defineSource({
   async read(ctx) {
     let state = files.get(ctx.dataDir);
     if (!state) files.set(ctx.dataDir, (state = stateFile(ctx.dataDir)));
-    return readSwitchBot(ctx.options as Options, { now: ctx.now, signal: ctx.signal, log: ctx.log }, { state });
+    return readSwitchBot(ctx.options as Options, { now: ctx.now, signal: ctx.signal, log: ctx.log }, { state, env: { dataDir: ctx.dataDir } });
   },
   demo: ({ now, locale }) => demoData(now, locale),
   alerts: ({ data, options, now }) => doorAlerts(data, options as Options, now),
