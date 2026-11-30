@@ -9,7 +9,7 @@
     "zh-Hans": "SwitchBot",
     "zh-Hant": "SwitchBot"
   },
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": {
     "en": "Your SwitchBot thermometers, door and motion sensors on the panel, heard straight from the computer's Bluetooth: no hub, no cloud, no pairing. With a full-screen warning when a door is left open.",
     "es": "Tus termómetros, sensores de puerta y de movimiento SwitchBot en el panel, oídos directamente por el Bluetooth del ordenador: sin hub, sin nube y sin emparejar. Con un aviso a pantalla completa si una puerta se queda abierta.",
@@ -24,7 +24,8 @@
   "icon": "thermometer",
   "sdk": "^0.2.0",
   "platforms": [
-    "linux"
+    "linux",
+    "darwin"
   ],
   "languages": [
     "en",
@@ -51,7 +52,10 @@
   "permissions": {
     "exec": [
       "bluetoothctl",
-      "busctl"
+      "busctl",
+      "xcode-select",
+      "swiftc",
+      "switchbot-listen"
     ],
     "devices": [
       "bluetooth"
@@ -494,11 +498,11 @@
         "zh-Hant": "SwitchBot 感測器"
       },
       "description": {
-        "en": "SwitchBot thermometers, hygrometers, door and motion sensors, heard straight from this computer's Bluetooth: what they broadcast every few seconds, read without pairing, connecting or a hub, and without the cloud. Linux (BlueZ) for now.",
-        "es": "Termómetros, higrómetros, sensores de puerta y de movimiento SwitchBot, oídos directamente por el Bluetooth de este ordenador: lo que emiten cada pocos segundos, leído sin emparejar, sin conectarse, sin hub y sin la nube. De momento, en Linux (BlueZ).",
-        "de": "SwitchBot-Thermometer, -Hygrometer, Tür- und Bewegungssensoren, direkt über das Bluetooth dieses Computers gehört: was sie alle paar Sekunden senden, gelesen ohne Koppeln, ohne Verbindung, ohne Hub und ohne Cloud. Vorerst unter Linux (BlueZ).",
-        "zh-Hans": "直接用这台电脑的蓝牙接收 SwitchBot 温湿度计、门窗传感器和人体传感器每隔几秒发出的广播：无需配对、连接、网关，也不经过云端。目前支持 Linux（BlueZ）。",
-        "zh-Hant": "直接用這台電腦的藍牙接收 SwitchBot 溫濕度計、門窗感測器和人體感測器每隔幾秒發出的廣播：不必配對、連線、網關，也不經過雲端。目前支援 Linux（BlueZ）。"
+        "en": "SwitchBot thermometers, hygrometers, door and motion sensors, heard straight from this computer's Bluetooth: what they broadcast every few seconds, read without pairing, connecting or a hub, and without the cloud. Linux (BlueZ) and macOS (CoreBluetooth).",
+        "es": "Termómetros, higrómetros, sensores de puerta y de movimiento SwitchBot, oídos directamente por el Bluetooth de este ordenador: lo que emiten cada pocos segundos, leído sin emparejar, sin conectarse, sin hub y sin la nube. En Linux (BlueZ) y macOS (CoreBluetooth).",
+        "de": "SwitchBot-Thermometer, -Hygrometer, Tür- und Bewegungssensoren, direkt über das Bluetooth dieses Computers gehört: was sie alle paar Sekunden senden, gelesen ohne Koppeln, ohne Verbindung, ohne Hub und ohne Cloud. Unter Linux (BlueZ) und macOS (CoreBluetooth).",
+        "zh-Hans": "直接用这台电脑的蓝牙接收 SwitchBot 温湿度计、门窗传感器和人体传感器每隔几秒发出的广播：无需配对、连接、网关，也不经过云端。支持 Linux（BlueZ）和 macOS（CoreBluetooth）。",
+        "zh-Hant": "直接用這台電腦的藍牙接收 SwitchBot 溫濕度計、門窗感測器和人體感測器每隔幾秒發出的廣播：不必配對、連線、網關，也不經過雲端。支援 Linux（BlueZ）和 macOS（CoreBluetooth）。"
       },
       "polled": true,
       "intervalMs": 60000,
@@ -577,6 +581,10 @@
                 "de": "Ein Name für jedes Gerät, nach seiner Bluetooth-Adresse (die SwitchBot-App zeigt sie in den Geräteeinstellungen → Geräteinfo): \"C7:6B:06:06:05:55\" → \"Wohnzimmer\".",
                 "zh-Hans": "按蓝牙地址给每个设备起名（SwitchBot 应用在设备设置 → 设备信息中显示）：\"C7:6B:06:06:05:55\" → \"客厅\"。",
                 "zh-Hant": "依藍牙位址為每個裝置命名（SwitchBot App 在裝置設定 → 裝置資訊中顯示）：\"C7:6B:06:06:05:55\" → \"客廳\"。"
+              },
+              "keyChoices": {
+                "source": "switchbot/devices",
+                "list": "addresses"
               }
             },
             "type": "object",

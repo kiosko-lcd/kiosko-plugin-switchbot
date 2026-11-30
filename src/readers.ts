@@ -27,16 +27,21 @@
  * - While Bluetooth audio is streaming (a MediaTransport1 `active`), the
  *   window is shortened or skipped, as the source's `whileAudio` says.
  *
- * Windows (WinRT's BluetoothLEAdvertisementWatcher) and macOS (CoreBluetooth)
- * are not written yet: their readers say so. The decoder and everything
- * after it does not depend on how the bytes were heard.
+ * macOS (CoreBluetooth), through a small Swift helper built on first use: see
+ * macos.ts.
+ *
+ * Windows (WinRT's BluetoothLEAdvertisementWatcher) is not written yet: its
+ * reader says so. The decoder and everything after it does not depend on how
+ * the bytes were heard.
  */
 import { execFile, spawn as nodeSpawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { adapters, audioPlaying, parseManagedObjects, switchbotAdverts, type ManagedObjects } from './bluez.ts';
+import { HELPER, NoCompiler, adapterStatus, advertOf, ensureHelper, parseHelperLine, type AdapterLine } from './macos.ts';
 import type { Advert, ReaderStatus } from './types.ts';
 
 /** Runs a program and gives its standard output; throws when it is missing (`code: 'ENOENT'`) or fails. */
-export type Run = (cmd: string, args: string[], o: { signal: AbortSignal; timeoutMs: number }) => Promise<string>;
+export type Run = (cmd: string, args: string[], o: { signal: AbortSignal; timeoutMs: number; cwd?: string }) => Promise<string>;
 
 /** A program kept running for a while, fed lines on its standard input. */
 export interface Held {
@@ -48,9 +53,26 @@ export interface Held {
 }
 export type Hold = (cmd: string, args: string[], o: { signal: AbortSignal }) => Held;
 
+/**
+ * Runs a program and hands each line of its standard output to `onLine`
+ * until it ends; `onLine` returning `'stop'` ends it (SIGTERM). Rejects when
+ * it could not start (`code: 'ENOENT'`); resolves with its exit code and the
+ * start of its standard error otherwise.
+ */
+export type Stream = (
+  cmd: string,
+  args: string[],
+  o: { signal: AbortSignal; timeoutMs: number; onLine: (line: string) => void | 'stop' },
+) => Promise<{ code: number | null; stderr: string }>;
+
 export interface Env {
   run: Run;
   hold: Hold;
+  stream: Stream;
+  /** The plugin's data folder (the macOS helper is built there). */
+  dataDir?: string;
+  /** The macOS helper to run instead of building one (tests, trying a build by hand). */
+  helper?: string;
   platform: NodeJS.Platform;
   signal: AbortSignal;
   now: () => number;
@@ -75,9 +97,9 @@ export interface ScanResult {
 }
 
 /** The real `Run`: execFile with the C locale, no shell. */
-export const execRun: Run = (cmd, args, { signal, timeoutMs }) =>
+export const execRun: Run = (cmd, args, { signal, timeoutMs, cwd }) =>
   new Promise((resolve, reject) => {
-    execFile(cmd, args, { signal, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } }, (err, stdout, stderr) => {
+    execFile(cmd, args, { ...(cwd ? { cwd } : {}), signal, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, windowsHide: true, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } }, (err, stdout, stderr) => {
       if (err) {
         const e = err as NodeJS.ErrnoException & { stderr?: string };
         e.stderr = String(stderr ?? '');
@@ -114,6 +136,35 @@ export const spawnHold: Hold = (cmd, args, { signal }) => {
     },
   };
 };
+
+/** The real `Stream`: spawn, standard output read line by line, SIGTERM on stop, abort or timeout. */
+export const spawnStream: Stream = (cmd, args, { signal, timeoutMs, onLine }) =>
+  new Promise((resolve, reject) => {
+    // Its standard input stays open while it runs: the macOS helper ends when it closes (when Kiosko goes).
+    const child = nodeSpawn(cmd, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, env: { ...process.env, LC_ALL: 'C', LANG: 'C' } });
+    let stderr = '';
+    const kill = () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    };
+    const timer = setTimeout(kill, timeoutMs);
+    signal.addEventListener('abort', kill, { once: true });
+    child.stderr!.on('data', (b: Buffer) => {
+      if (stderr.length < 4096) stderr += String(b);
+    });
+    createInterface({ input: child.stdout! }).on('line', (line) => {
+      if (onLine(line) === 'stop') kill();
+    });
+    child.once('error', (err) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', kill);
+      reject(err);
+    });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', kill);
+      resolve({ code, stderr });
+    });
+  });
 
 export const realSleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -202,12 +253,66 @@ export async function scanBluez(env: Env, plan: ScanPlan): Promise<ScanResult> {
   return { adverts: [...heard.values()], status };
 }
 
+/**
+ * macOS: one window of the CoreBluetooth helper (macos.ts). It stops early
+ * when the adapter says it can't scan (off, no permission).
+ */
+export async function scanMacos(env: Env, plan: ScanPlan): Promise<ScanResult> {
+  const reader = 'macos';
+  let helper = env.helper;
+  if (!helper) {
+    if (!env.dataDir) return { adverts: [], status: { reader, state: 'error', message: 'no data folder to build the Bluetooth helper in', scan: 'none' } };
+    try {
+      helper = await ensureHelper({ run: env.run, signal: env.signal, dataDir: env.dataDir });
+    } catch (err) {
+      if (err instanceof NoCompiler) return { adverts: [], status: { reader, state: 'off', message: err.message, scan: 'none' } };
+      return { adverts: [], status: { reader, state: 'error', message: `could not build the Bluetooth helper: ${message(err)}`, scan: 'none' } };
+    }
+  }
+  const heard = new Map<string, Advert>();
+  let adapter: AdapterLine | undefined;
+  const seconds = Math.max(1, Math.round(plan.listenMs / 1000));
+  let ended: { code: number | null; stderr: string };
+  try {
+    ended = await env.stream(helper, [String(seconds)], {
+      signal: env.signal,
+      // The helper ends itself after its seconds; this is for one that hangs.
+      timeoutMs: plan.listenMs + 15_000,
+      onLine: (line) => {
+        const l = parseHelperLine(line);
+        if (!l) return;
+        if ('adapter' in l) {
+          adapter = l.adapter;
+          // Off, not allowed, no adapter: nothing will be heard in this window.
+          return ['poweredOff', 'unauthorized', 'unsupported'].includes(adapter.state) ? 'stop' : undefined;
+        }
+        const a = advertOf(l.advert, env.now(), MAC_OF);
+        if (a) mergeHeard(heard, [a]);
+        return undefined;
+      },
+    });
+  } catch (err) {
+    return { adverts: [], status: { reader, state: 'error', message: `${HELPER}: ${message(err)}`, scan: 'none' } };
+  }
+  const adverts = [...heard.values()];
+  const off = adapterStatus(adapter);
+  if (off) {
+    // A helper that died before saying anything is an error of its own, not a permission to wait for.
+    if (!adapter && ended.code !== 0 && ended.code !== null) return { adverts, status: { reader, state: 'error', message: `${HELPER} exited with ${ended.code}${ended.stderr.trim() ? `: ${message({ stderr: ended.stderr })}` : ''}`, scan: 'none' } };
+    return { adverts, status: { reader, ...off, scan: 'none' } };
+  }
+  return { adverts, status: { reader, state: 'ok', scan: 'normal', heard: heard.size } };
+}
+
+/** The address learnt for each CoreBluetooth UUID, for its advertisements that don't carry it. */
+const MAC_OF = new Map<string, string>();
+
 const notYet = (reader: string): ScanResult => ({ adverts: [], status: { reader, state: 'off', message: 'not written yet for this system', scan: 'none' } });
 
 /** The reader of each system. */
 export async function scan(env: Env, plan: ScanPlan): Promise<ScanResult> {
   if (env.platform === 'linux') return scanBluez(env, plan);
   if (env.platform === 'win32') return notYet('windows');
-  if (env.platform === 'darwin') return notYet('macos');
+  if (env.platform === 'darwin') return scanMacos(env, plan);
   return notYet(env.platform);
 }
