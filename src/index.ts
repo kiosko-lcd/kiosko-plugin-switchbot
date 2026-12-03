@@ -16,7 +16,7 @@ export { decode } from './decode.ts';
 export default definePlugin({
   id: 'switchbot',
   name: L('SwitchBot', 'SwitchBot', 'SwitchBot', 'SwitchBot', 'SwitchBot'),
-  version: '0.2.1',
+  version: '0.2.2',
   description: L(
     'Your SwitchBot thermometers, door and motion sensors on the panel, heard straight from the computer\'s Bluetooth: no hub, no cloud, no pairing. With a full-screen warning when a door is left open.',
     'Tus termómetros, sensores de puerta y de movimiento SwitchBot en el panel, oídos directamente por el Bluetooth del ordenador: sin hub, sin nube y sin emparejar. Con un aviso a pantalla completa si una puerta se queda abierta.',
@@ -36,7 +36,7 @@ export default definePlugin({
     exec: ['bluetoothctl', 'busctl', 'xcode-select', 'swiftc', 'switchbot-listen'],
     devices: ['bluetooth'],
   },
-  resources: { memoryMb: 15, cpu: 'low' },
+  resources: { memoryMb: 35, cpu: 'low' },
   widgets: WIDGETS,
   sources: [devicesSource],
   templates: [
