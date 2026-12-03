@@ -242,6 +242,7 @@ export function dataOf(store: Store, status: ReaderStatus, o: Options, now: numb
     fullScreen: o.showAlerts,
     alertDoors: o.alertDoors,
     units: o.units,
+    staleMs: o.staleMs,
   };
 }
 
@@ -284,6 +285,14 @@ const clock = (at: number) => {
 const doorLabel = (d: Device) => d.name || `${d.key.slice(-5).replace(':', '')}`;
 
 /**
+ * A door's alert holds while its sensor was heard within this many times
+ * `staleMs`: a sensor at the edge of its range is heard every few minutes,
+ * and its door is not closed just because a reading is late. The alert then
+ * says how old the reading is. Beyond it, the sensor is lost: no alert.
+ */
+export const DOOR_ALERT_HOLD = 3;
+
+/**
  * One alert per door left open, once per time it is left open: the id has
  * when it opened, which stays the same while it is open (state.ts), so
  * "Seen" hides it until the door is closed and left open again.
@@ -291,13 +300,17 @@ const doorLabel = (d: Device) => d.name || `${d.key.slice(-5).replace(':', '')}`
 export function doorAlerts(data: SwitchBotData | undefined, options: Partial<Pick<Options, 'alertDoors'>> | undefined, now: number): Alert[] {
   if (!data?.fullScreen) return [];
   const out: Alert[] = [];
+  const holdMs = DOOR_ALERT_HOLD * (data.staleMs ?? 15 * 60_000);
   for (const d of data.devices) {
-    if (d.kind !== 'contact' || !d.open || d.openSince === undefined || d.stale) continue;
+    if (d.kind !== 'contact' || !d.open || d.openSince === undefined) continue;
+    // Late, but not lost: the last thing it said still stands, and the alert says when that was.
+    if (d.stale && now - d.lastSeen >= holdMs) continue;
     if (now - d.openSince < data.openAlertMs) continue;
     if (!matchFilter([d.name, d.key].filter(Boolean), options?.alertDoors ?? data.alertDoors)) continue;
     const n = doorLabel(d);
     const t = minutesText(now - d.openSince);
     const at = clock(d.openSince);
+    const heard = clock(d.lastSeen);
     out.push({
       id: `door-${d.key}@${d.openSince}`,
       level: 'warn',
@@ -305,7 +318,9 @@ export function doorAlerts(data: SwitchBotData | undefined, options: Partial<Pic
       title: d.name
         ? L(`${n} is open`, `${n}: abierta`, `${n} ist offen`, `${n}没关`, `${n}沒關`)
         : L(`Door ${n} is open`, `Puerta ${n} abierta`, `Tür ${n} ist offen`, `门 ${n} 没关`, `門 ${n} 沒關`),
-      text: L(`Open for ${t.en} · since ${at}`, `Lleva abierta ${t.es} · desde las ${at}`, `Seit ${t.de} offen · seit ${at}`, `已开 ${t.hans} · 自 ${at} 起`, `已開 ${t.hant} · 自 ${at} 起`),
+      text: d.stale
+        ? L(`Open since ${at} · no word from the sensor since ${heard}`, `Abierta desde las ${at} · sin noticias del sensor desde las ${heard}`, `Offen seit ${at} · keine Meldung vom Sensor seit ${heard}`, `自 ${at} 起开着 · 传感器自 ${heard} 起没有消息`, `自 ${at} 起開著 · 感測器自 ${heard} 起沒有消息`)
+        : L(`Open for ${t.en} · since ${at}`, `Lleva abierta ${t.es} · desde las ${at}`, `Seit ${t.de} offen · seit ${at}`, `已开 ${t.hans} · 自 ${at} 起`, `已開 ${t.hant} · 自 ${at} 起`),
       source: 'SwitchBot',
     });
   }
