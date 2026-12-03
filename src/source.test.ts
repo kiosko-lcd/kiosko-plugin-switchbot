@@ -199,12 +199,34 @@ test('a door left open alerts once per time it is left open, past the threshold,
   // Later in the same episode: the same id (so "Seen" keeps it hidden).
   assert.equal(doorAlerts(openDoor(T0 - 12 * MIN), undefined, T0 + 30 * MIN)[0]!.id, a!.id);
   assert.match((doorAlerts(openDoor(T0 - 12 * MIN), undefined, T0 + 60 * MIN)[0]!.text as Record<string, string>).en!, /1 h 12/);
-  // Closed, stale, off, or a door left out: nothing.
+  // Closed, off, or a door left out: nothing.
   assert.deepEqual(doorAlerts(openDoor(T0 - 12 * MIN, { open: false }), undefined, T0), []);
-  assert.deepEqual(doorAlerts(openDoor(T0 - 12 * MIN, { stale: true }), undefined, T0), []);
   assert.deepEqual(doorAlerts({ ...openDoor(T0 - 12 * MIN), fullScreen: false }, undefined, T0), []);
   assert.deepEqual(doorAlerts(openDoor(T0 - 12 * MIN), { alertDoors: ['!Garden*'] }, T0), []);
   assert.equal(doorAlerts(openDoor(T0 - 12 * MIN), { alertDoors: ['Garden door'] }, T0).length, 1);
+});
+
+test('a door whose sensor is late (at the edge of its range) keeps its alert, the same one, and says how old the reading is; lost, none', () => {
+  const since = T0 - 13 * 60 * MIN;
+  const fresh = doorAlerts({ ...openDoor(since), staleMs: 15 * MIN }, undefined, T0)[0]!;
+  // Heard 20 min ago: old (staleMs 15 min) but within 3 × 15 min.
+  const late = doorAlerts({ ...openDoor(since, { stale: true, lastSeen: T0 - 20 * MIN }), staleMs: 15 * MIN }, undefined, T0)[0]!;
+  assert.equal(late.id, fresh.id, 'the same alert: "Seen" and its age hold');
+  assert.match((late.text as Record<string, string>).es!, /^Abierta desde las \d\d:\d\d · sin noticias del sensor desde las \d\d:\d\d$/);
+  assert.match((late.text as Record<string, string>).en!, /no word from the sensor since/);
+  // Not heard for 3 × staleMs: lost, no alert.
+  assert.deepEqual(doorAlerts({ ...openDoor(since, { stale: true, lastSeen: T0 - 45 * MIN }), staleMs: 15 * MIN }, undefined, T0), []);
+  // Data from 0.2.0 (no staleMs): 15 min.
+  assert.equal(doorAlerts(openDoor(since, { stale: true, lastSeen: T0 - 30 * MIN }), undefined, T0).length, 1);
+  // A sensor heard every few minutes around staleMs: the alert never goes and comes.
+  const seen = new Set<string>();
+  for (let t = 0; t < 120; t += 5) {
+    const heardAgo = (t % 20) * MIN;
+    const list = doorAlerts({ ...openDoor(since, { stale: heardAgo > 15 * MIN, lastSeen: T0 + t * MIN - heardAgo }), staleMs: 15 * MIN }, undefined, T0 + t * MIN);
+    assert.equal(list.length, 1, `at +${t} min`);
+    seen.add(list[0]!.id);
+  }
+  assert.equal(seen.size, 1);
 });
 
 test('the source asks for alerts the way Kiosko does; the demo has none (its door is open 4 minutes)', () => {

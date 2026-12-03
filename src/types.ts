@@ -126,4 +126,6 @@ export interface SwitchBotData {
   /** Keys of the doors that may raise one. */
   alertDoors: string[];
   units: 'auto' | 'celsius' | 'fahrenheit';
+  /** A device not heard for this long is old (`Device.stale`); a door's alert holds for `DOOR_ALERT_HOLD` times this. Missing (data of 0.2.0): 15 min. */
+  staleMs?: number;
 }

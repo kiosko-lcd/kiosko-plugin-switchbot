@@ -118,7 +118,13 @@ door is left open** on, a red door also takes every screen over once per
 time it is left open: "Seen" hides it until the door is closed and left open
 again. **Doors that alert** (`alertDoors`) picks which doors may; turn on
 *Watch for alerts without a widget* for the source in Settings → Data
-sources to be warned even with no Doors tile on screen.
+sources to be warned even with no Doors tile on screen. A sensor at the edge of its
+Bluetooth range may go unheard for a while: its door's alert holds while it
+was heard within three times `staleMs` (45 min by default), saying how old
+the reading is ("open since 19:12 · no word from the sensor since 08:36");
+past that, the sensor counts as lost and the alert goes. Kiosko 0.2.24 and
+later also lets an alert leave the panel by itself after 15 min (the
+screen's setting) and remembers "Seen" across gaps and restarts.
 
 ## Where the decoding comes from
 
