@@ -3,7 +3,7 @@
  * (`climate`), the doors (`doors`), motion and presence (`presence`) and the
  * batteries running low (`batteries`).
  */
-import { defineWidget, drawMore, listLayout, listOptions, matchFilter, t, type Graphics, type StateContext } from '@kiosko/sdk';
+import { defineWidget, listOptions, matchFilter, t, type Graphics, type StateContext } from '@kiosko/sdk';
 import {
   MIN_PX,
   SOURCE,
@@ -12,14 +12,15 @@ import {
   clipped,
   columnsFor,
   dataOf,
+  drawItems,
   drawMessage,
-  drawRow,
   fitText,
   nameOf,
   noneHint,
   pctText,
   tempText,
   type Ctx,
+  type RowItem,
 } from './common.ts';
 import { demoData } from './demo.ts';
 import { drawBattery, drawDoor, drawMotion, drawSparkline, drawThermometer, drawTrend } from './draw.ts';
@@ -36,23 +37,23 @@ const deviceFilter = () =>
     choices: { source: SOURCE, list: 'devices' },
   });
 
-/** The tallest a list row gets. */
+/** Items go in columns once their rows would be shorter than this. */
 const ROW_MAX = 110;
 
 const pick = (data: SwitchBotData | undefined, filter: string[] | undefined, keep: (d: Device) => boolean) =>
   (data?.devices ?? []).filter((d) => keep(d) && matchFilter([d.name, d.key, d.model].filter(Boolean), filter));
 
 /** Lays a list out in columns on a wide box, one column elsewhere. */
-function drawColumns<T>(g: Graphics, ctx: Ctx, items: T[], rows: number, paint: (g: Graphics, ctx: Ctx, items: T[]) => void): void {
+function drawColumns(g: Graphics, ctx: Ctx, items: RowItem[], rows: number): void {
   const { box } = ctx;
   // Only as many columns as the items need: three doors are three big rows, not three columns of one.
   const fit = Math.max(1, Math.floor(box.h / ROW_MAX));
   const cols = rows > 0 ? 1 : Math.min(columnsFor(box.w, box.h, items.length), Math.ceil(items.length / fit));
-  if (cols <= 1) return paint(g, ctx, items);
+  if (cols <= 1) return drawItems(g, ctx, items, rows);
   const per = Math.ceil(items.length / cols);
   const gutter = Math.round(box.h * 0.08);
   const colW = (box.w - gutter * (cols - 1)) / cols;
-  for (let i = 0; i < cols; i++) paint(g, { ...ctx, box: { x: box.x + i * (colW + gutter), y: box.y, w: colW, h: box.h } }, items.slice(i * per, (i + 1) * per));
+  for (let i = 0; i < cols; i++) drawItems(g, { ...ctx, box: { x: box.x + i * (colW + gutter), y: box.y, w: colW, h: box.h } }, items.slice(i * per, (i + 1) * per), rows, per, items);
 }
 
 /* Climate ----------------------------------------------------------------------------------- */
@@ -256,24 +257,20 @@ const CLOSED = L('Closed', 'Cerrada', 'Zu', '已关', '已關');
 const OPEN = L('Open', 'Abierta', 'Offen', '开着', '開著');
 
 function drawDoorList(g: Graphics, ctx: Ctx, data: SwitchBotData, list: Device[], rows: number): void {
-  const { box } = ctx;
-  const plan = listLayout(box, list.length, { rows }, { sizes: { 'one-line': { min: 20, max: ROW_MAX } } });
-  const pad = Math.round(plan.rowH * 0.08);
-  plan.rows.forEach((row, i) => {
-    const d = list[i]!;
+  const items = list.map((d): RowItem => {
     const color = doorColor(ctx, data, d);
     const open = isOpen(d);
     const value = open ? (ctx.now - d.openSince! >= 60_000 ? ctx.fmt.duration(ctx.now - d.openSince!) : ctx.t(OPEN)) : d.stale ? ctx.fmt.ago(d.lastSeen) : ctx.t(CLOSED);
-    drawRow(g, ctx, { x: row.x, y: row.y + pad, w: row.w, h: row.h - pad * 2 }, {
+    return {
       icon: (x, y, s, col) => drawDoor(g, open, x, y, s, col),
       name: nameOf(ctx, d),
       nameColor: open ? color : d.stale ? ctx.theme.colors.inkFaint : ctx.theme.colors.ink,
       value,
       color,
       valueBold: open,
-    });
+    };
   });
-  drawMore(g, ctx, plan, {});
+  drawColumns(g, ctx, items, rows);
 }
 
 export const doors = defineWidget({
@@ -316,7 +313,7 @@ export const doors = defineWidget({
             : undefined;
         return drawMessage(g, ctx, ctx.t(L('All closed', 'Todo cerrado', 'Alles zu', '全部关好', '全部關好')), { check: true, ...(sub ? { sub } : {}) });
       }
-      drawColumns(g, ctx, list, ctx.options.rows, (g2, c2, items) => drawDoorList(g2, c2, data, items, ctx.options.rows));
+      drawDoorList(g, ctx, data, list, ctx.options.rows);
     });
   },
   demo,
@@ -334,28 +331,25 @@ export function sortMotion(list: Device[]): Device[] {
 const NOW = L('Now', 'Ahora', 'Jetzt', '有人', '有人');
 
 function drawMotionList(g: Graphics, ctx: Ctx, list: Device[], rows: number): void {
-  const { box, theme } = ctx;
+  const { theme } = ctx;
   const c = theme.colors;
-  const plan = listLayout(box, list.length, { rows }, { sizes: { 'one-line': { min: 20, max: ROW_MAX } } });
-  const pad = Math.round(plan.rowH * 0.08);
-  plan.rows.forEach((row, i) => {
-    const d = list[i]!;
+  const items = list.map((d): RowItem => {
     const now = movingNow(d);
     let value: string;
     if (now) value = d.kind === 'presence' && d.presenceSince !== undefined && ctx.now - d.presenceSince >= 60_000 ? `${ctx.t(NOW)} · ${ctx.fmt.duration(ctx.now - d.presenceSince)}` : ctx.t(NOW);
     else if (d.lastMotion !== undefined) value = ctx.fmt.ago(d.lastMotion);
     else value = '–';
     const color = d.stale ? c.inkFaint : now ? c.accent : c.inkDim;
-    drawRow(g, ctx, { x: row.x, y: row.y + pad, w: row.w, h: row.h - pad * 2 }, {
+    return {
       icon: (x, y, s, col) => drawMotion(g, now, x, y, s, col),
       name: nameOf(ctx, d),
       nameColor: d.stale ? c.inkFaint : c.ink,
       value,
       color,
       valueBold: now,
-    });
+    };
   });
-  drawMore(g, ctx, plan, {});
+  drawColumns(g, ctx, items, rows);
 }
 
 export const presence = defineWidget({
@@ -383,7 +377,7 @@ export const presence = defineWidget({
       if (!data) return drawMessage(g, ctx, ctx.t(WAITING));
       const list = sortMotion(sensorsOf(data, ctx.options.devices));
       if (!list.length) return drawMessage(g, ctx, ctx.t(L('No motion sensor heard', 'No se oye ningún sensor de movimiento', 'Kein Bewegungssensor gehört', '未收到人体传感器', '沒收到人體感測器')), { sub: noneHint(ctx, data) });
-      drawColumns(g, ctx, list, ctx.options.rows, (g2, c2, items) => drawMotionList(g2, c2, items, ctx.options.rows));
+      drawMotionList(g, ctx, list, ctx.options.rows);
     });
   },
   demo,
@@ -407,23 +401,20 @@ const lowOnes = (data: SwitchBotData | undefined) =>
 const batteryText = (ctx: Ctx, d: Device) => (d.battery !== undefined ? pctText(ctx, d.battery) : d.batteryRange === '<10' ? '<10%' : d.batteryRange === '10-19' ? '10–19%' : '–');
 
 function drawBatteryList(g: Graphics, ctx: Ctx, data: SwitchBotData, list: Device[], rows: number): void {
-  const { box, theme } = ctx;
+  const { theme } = ctx;
   const c = theme.colors;
-  const plan = listLayout(box, list.length, { rows }, { sizes: { 'one-line': { min: 20, max: ROW_MAX } } });
-  const pad = Math.round(plan.rowH * 0.08);
-  plan.rows.forEach((row, i) => {
-    const d = list[i]!;
+  const items = list.map((d): RowItem => {
     const s = batterySeverity(d, data.batteryWarn, data.batteryAlert);
     const color = s === 'alert' ? c.alert : s === 'warn' ? c.warn : c.inkDim;
-    drawRow(g, ctx, { x: row.x, y: row.y + pad, w: row.w, h: row.h - pad * 2 }, {
+    return {
       icon: (x, y, sz, col) => drawBattery(g, d.battery ?? 5, x, y, sz, col),
       name: nameOf(ctx, d),
       nameColor: s === 'ok' ? c.ink : color,
       value: batteryText(ctx, d),
       color,
-    });
+    };
   });
-  drawMore(g, ctx, plan, {});
+  drawColumns(g, ctx, items, rows);
 }
 
 export const batteries = defineWidget({
@@ -460,7 +451,7 @@ export const batteries = defineWidget({
         const sub = lowest ? ctx.t(L('Lowest: {name} {pct}', 'La más baja: {name} {pct}', 'Am schwächsten: {name} {pct}', '最低：{name} {pct}', '最低：{name} {pct}')).replace('{name}', nameOf(ctx, lowest)).replace('{pct}', batteryText(ctx, lowest)) : undefined;
         return drawMessage(g, ctx, ctx.t(L('Batteries OK', 'Pilas bien', 'Batterien OK', '电量正常', '電量正常')), { check: true, ...(sub ? { sub } : {}) });
       }
-      drawColumns(g, ctx, low, ctx.options.rows, (g2, c2, items) => drawBatteryList(g2, c2, data, items, ctx.options.rows));
+      drawBatteryList(g, ctx, data, low, ctx.options.rows);
     });
   },
   demo,

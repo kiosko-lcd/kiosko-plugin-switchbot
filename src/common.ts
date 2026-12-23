@@ -1,5 +1,5 @@
 /** What every widget of the plugin shares: the source's data, names, numbers, messages. */
-import type { Graphics, Localized, RenderContext } from '@kiosko/sdk';
+import { drawMore, listLayout, type Box, type Graphics, type Localized, type RenderContext } from '@kiosko/sdk';
 import { drawCheck } from './draw.ts';
 import { L } from './i18n.ts';
 import type { Device, Kind, SwitchBotData } from './types.ts';
@@ -124,30 +124,119 @@ export function columnsFor(w: number, h: number, n: number): number {
   return Math.max(1, Math.min(n, Math.floor(w / 280), Math.round(w / (h * 1.6))));
 }
 
+export interface RowItem {
+  icon: (x: number, y: number, s: number, color: string) => void;
+  name: string;
+  value: string;
+  color: string;
+  nameColor?: string;
+  valueBold?: boolean;
+}
+
+/** Rows this tall are cards: icon and text grow with them. */
+const CARD_H = 96;
+
 /**
- * One item of a list: icon, name and a value on the right; on a narrow,
- * tall enough row whose name wouldn't fit, the value goes under the name.
+ * A list: rows as tall as the box gives, short of a tower, so one or two
+ * items fill a big tile (in its middle). For one column of several, `per`
+ * is the rows of a full one and `all` the items of every one, so they match.
  */
-export function drawRow(
-  g: Graphics,
-  ctx: Ctx,
-  row: { x: number; y: number; w: number; h: number },
-  o: { icon?: (x: number, y: number, s: number, color: string) => void; name: string; value: string; color: string; nameColor?: string; valueBold?: boolean; size?: number },
-): void {
+export function drawItems(g: Graphics, ctx: Ctx, items: RowItem[], rows: number, per = items.length, all = items): void {
+  const { box } = ctx;
+  const n = rows || per;
+  const max = Math.max(110, box.w * 0.8);
+  const h = Math.min(box.h, n * max);
+  const y = box.y + (n <= 2 ? (box.h - h) / 2 : 0);
+  const plan = listLayout({ ...box, y, h }, items.length, { rows }, { sizes: { 'one-line': { min: 20, max } }, minRows: n });
+  const pad = Math.round(plan.rowH * 0.08);
+  const shown = items.slice(0, plan.shown);
+  const at = plan.rows.map((r) => ({ x: r.x, y: r.y + pad, w: r.w, h: r.h - pad * 2 }));
+  if (plan.rowH >= CARD_H) drawCards(g, ctx, at, shown, all);
+  else {
+    // All on one line or all on two: a mix looks like a mistake.
+    const two = all.some((o) => !onOneLine(g, ctx, at[0]!, o));
+    shown.forEach((o, i) => drawRow(g, ctx, at[i]!, o, two));
+  }
+  drawMore(g, ctx, plan, {});
+}
+
+/**
+ * Items with room to spare, all at the same size: the name and the value
+ * beside a big icon, on one line or two, whichever is bigger; in a card
+ * nearly as tall as wide, the value beside the icon and the name under them.
+ */
+function drawCards(g: Graphics, ctx: Ctx, rows: Box[], items: RowItem[], all: RowItem[]): void {
   const { kit, theme } = ctx;
-  const nf = (size: number) => ({ size, family: theme.fonts.sans, color: o.nameColor ?? theme.colors.ink });
-  const vf = (size: number) => ({ size, family: o.valueBold === false ? theme.fonts.sans : theme.fonts.sansBold, color: o.color });
-  const size = o.size ?? clamp(Math.round(Math.min(row.h * 0.5, row.w / 11)), MIN_PX, 44);
-  const gap = Math.max(4, Math.round(size * 0.45));
+  const { w, h } = rows[0]!;
+  const nf = (size: number, o: RowItem) => ({ size, family: theme.fonts.sans, color: o.nameColor ?? theme.colors.ink });
+  const vf = (size: number, o: RowItem) => ({ size, family: o.valueBold === false ? theme.fonts.sans : theme.fonts.sansBold, color: o.color });
+  // The widest name and value, in times their size.
+  const nameW = Math.max(...all.map((o) => kit.measureTracked(g, o.name, nf(100, o)))) / 100;
+  const valueW = Math.max(...all.map((o) => kit.measureTracked(g, o.value, vf(100, o)))) / 100;
+  if (h > w * 0.42) {
+    const size = Math.floor(Math.min(h * 0.4, w * 0.3, (w * 0.94) / (valueW + 1.5)));
+    const icon = size * 1.25;
+    const ns = Math.max(size * 0.4, Math.min(h * 0.2, w / 8, w / nameW));
+    items.forEach((o, i) => {
+      const { x, y } = rows[i]!;
+      const cx = x + w / 2;
+      const base = y + (h - icon - ns * 1.3) / 2 + icon / 2 + size * 0.36;
+      const left = cx - (icon + size * 0.25 + kit.measureTracked(g, o.value, vf(size, o))) / 2;
+      o.icon(left, base - size * 0.36 - icon / 2, icon, o.color);
+      kit.drawTracked(g, o.value, left + icon + size * 0.25, base, vf(size, o));
+      kit.drawTracked(g, kit.truncate(g, o.name, w, nf(ns, o)), cx, base - size * 0.36 + icon / 2 + ns * 1.1, { ...nf(ns, o), align: 'center' });
+    });
+    return;
+  }
+  const icon = Math.min(h * 0.8, w * 0.16);
+  const tx = icon * 1.25;
+  const room = w - tx;
+  const one = Math.min(h * 0.56, room / (nameW + valueW + 0.8));
+  const two = Math.min(h * 0.4, Math.max(room / Math.max(nameW, valueW), h * 0.22));
+  const stacked = two > one * 1.1;
+  const size = Math.max(MIN_PX, Math.floor(stacked ? two : one));
+  items.forEach((o, i) => {
+    const { x, y } = rows[i]!;
+    const cy = y + h / 2;
+    o.icon(x, cy - icon / 2, icon, o.color);
+    const name = kit.truncate(g, o.name, room, nf(size, o));
+    if (stacked) {
+      kit.drawTracked(g, kit.truncate(g, o.value, room, vf(size, o)), x + tx, cy + size * 1.02, vf(size, o));
+      kit.drawTracked(g, name, x + tx, cy - size * 0.18, nf(size, o));
+    } else {
+      kit.drawTracked(g, o.value, x + w, cy + size * 0.36, { ...vf(size, o), align: 'right' });
+      kit.drawTracked(g, name, x + tx, cy + size * 0.36, nf(size, o));
+    }
+  });
+}
+
+const rowFonts = (ctx: Ctx, o: RowItem) => ({
+  nf: (size: number) => ({ size, family: ctx.theme.fonts.sans, color: o.nameColor ?? ctx.theme.colors.ink }),
+  vf: (size: number) => ({ size, family: o.valueBold === false ? ctx.theme.fonts.sans : ctx.theme.fonts.sansBold, color: o.color }),
+});
+const rowSize = (row: Box) => clamp(Math.round(Math.min(row.h * 0.5, row.w / 11)), MIN_PX, 44);
+const rowGap = (size: number) => Math.max(4, Math.round(size * 0.45));
+const rowIcon = (row: Box, size: number) => clamp(Math.round(Math.min(row.h * 0.72, size * 1.45)), 11, 48);
+
+/** Whether the row keeps its name and value whole on one line. */
+function onOneLine(g: Graphics, ctx: Ctx, row: Box, o: RowItem): boolean {
+  const size = rowSize(row);
+  const { nf, vf } = rowFonts(ctx, o);
+  return rowIcon(row, size) + rowGap(size) * 2 + ctx.kit.measureTracked(g, o.name, nf(size)) + ctx.kit.measureTracked(g, o.value, vf(size)) <= row.w;
+}
+
+/** One item of a list: icon, name and a value on the right; with `two`, on a tall enough row, the value under the name. */
+function drawRow(g: Graphics, ctx: Ctx, row: Box, o: RowItem, two: boolean): void {
+  const { kit } = ctx;
+  const { nf, vf } = rowFonts(ctx, o);
+  const size = rowSize(row);
+  const gap = rowGap(size);
   const cy = row.y + row.h / 2;
-  const iconFor = (s: number) => clamp(Math.round(Math.min(row.h * 0.72, s * 1.45)), 11, 48);
-  // Two lines: when the name would be cut on one and the row has the height.
-  const one = iconFor(size) + gap + kit.measureTracked(g, o.name, nf(size)) + gap + kit.measureTracked(g, o.value, vf(size));
   const size2 = clamp(Math.round(Math.min(row.h * 0.36, row.w / 9)), MIN_PX, 30);
-  if (one > row.w && row.h >= size2 * 2.5) {
+  if (two && row.h >= size2 * 2.5) {
     const icon = clamp(Math.round(size2 * 1.6), 11, 48);
     let x = row.x;
-    if (o.icon && row.w >= icon * 4) {
+    if (row.w >= icon * 4) {
       o.icon(x, cy - icon / 2, icon, o.color);
       x += icon + Math.max(4, Math.round(size2 * 0.45));
     }
@@ -162,8 +251,8 @@ export function drawRow(
   }
   const base = cy + size * 0.36;
   let x = row.x;
-  const icon = iconFor(size);
-  if (o.icon && row.w >= icon * 5) {
+  const icon = rowIcon(row, size);
+  if (row.w >= icon * 5) {
     o.icon(x, cy - icon / 2, icon, o.color);
     x += icon + gap;
   }
