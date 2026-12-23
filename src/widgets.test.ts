@@ -100,3 +100,15 @@ test('no data yet, nothing heard, Bluetooth off: each says so', () => {
   const off: SwitchBotData = { ...demoData(now, 'en'), devices: [], status: { reader: 'bluez', state: 'off', message: 'Bluetooth is off' } };
   assert.match(paint(doors, off, [480, 240], 'en').map((x) => x.text).join(' '), /Bluetooth is off/);
 });
+
+test('a few items fill a big tile: text far bigger than in a row, and all of it the same', () => {
+  for (const locale of LOCALES) {
+    const low = paint(batteries, demoData(now, locale), [450, 430], locale);
+    assert.ok(Math.max(...low.map((x) => x.size)) >= 80, `one low battery, ${locale}`);
+    for (const w of [doors, presence]) {
+      const t = paint(w, demoData(now, locale), [1890, 1030], locale);
+      assert.ok(Math.min(...t.map((x) => x.size)) >= 70, `${w.id} ${locale}`);
+      assert.equal(new Set(t.map((x) => x.size)).size, 1, `${w.id} ${locale}`);
+    }
+  }
+});
